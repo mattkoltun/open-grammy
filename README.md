@@ -8,6 +8,42 @@ It deliberately uses the macOS Accessibility API instead of recording global
 keystrokes. Reading the editor value preserves the real state after selection
 replacement, deletion, paste, undo, autocorrect, and input-method composition.
 
+## Architecture
+
+For the complete component design, runtime diagrams, state model, and extension
+points, see [Text Extractor Component Design](docs/text-extractor-design.md).
+
+The extraction feature is organized around a small platform-independent event
+boundary:
+
+```text
+src/
+├── main.rs                     console event consumer
+└── text_extractor/
+    ├── mod.rs                  TextExtractor trait and shared event models
+    └── macos.rs                macOS Accessibility/Core Graphics implementation
+```
+
+`MacOsTextExtractor` emits two event types:
+
+- `TextChanged(TextSnapshot)` contains the application, process, role, and
+  complete current text.
+- `Status(String)` contains permission, focus, compatibility, and diagnostic
+  information.
+
+The extractor does not serialize JSON, call an LLM, or render UI. `main.rs` is
+currently the consumer that renders text events as JSON Lines and status events
+to standard error. This separation lets future consumers use the same events:
+
+```text
+TextExtractor → debounce/rewrite pipeline → suggestion overlay → text replacement
+```
+
+Likely next modules are `rewrite_pipeline` for debouncing and LLM requests,
+`suggestion_ui` for the corner overlay, and `text_replacer` for applying a chosen
+suggestion. None of those modules need to depend directly on macOS Accessibility
+internals.
+
 ## Run
 
 ```sh

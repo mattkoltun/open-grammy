@@ -1,7 +1,5 @@
 use std::collections::HashSet;
-use std::io::{self, Write};
 use std::ptr::{self, NonNull};
-use std::thread;
 use std::time::Duration;
 
 use objc2::rc::autoreleasepool;
@@ -16,7 +14,8 @@ use objc2_core_graphics::{
     CGWindowListCopyWindowInfo, CGWindowListOption, kCGNullWindowID, kCGWindowLayer,
     kCGWindowOwnerPID,
 };
-use serde::Serialize;
+
+use super::{ExtractionEvent, TextExtractor, TextSnapshot};
 
 const DEFAULT_POLL_INTERVAL: Duration = Duration::from_millis(200);
 const MAX_ANCESTOR_DEPTH: usize = 5;
@@ -33,14 +32,6 @@ const AX_COMBO_BOX: &str = "AXComboBox";
 const AX_SECURE_TEXT_FIELD: &str = "AXSecureTextField";
 const AX_TEXT_AREA: &str = "AXTextArea";
 const AX_TEXT_FIELD: &str = "AXTextField";
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-struct TextSnapshot {
-    pid: libc::pid_t,
-    application: String,
-    role: String,
-    text: String,
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct FocusDiagnostic {
@@ -64,75 +55,112 @@ struct FrontmostApplication {
     bundle_id: String,
 }
 
-pub fn run() -> Result<(), String> {
-    if !request_accessibility_permission() {
-        return Err(
-            "Accessibility permission is required. Approve the prompt in System Settings > \
-             Privacy & Security > Accessibility, then run grammy again."
-                .to_owned(),
-        );
-    }
+pub struct MacOsTextExtractor {
+    output_host_bundle_id: Option<String>,
+    configured_processes: HashSet<libc::pid_t>,
+    previous_state: Option<FocusState>,
+    previous_error: Option<(libc::pid_t, AXError)>,
+    previous_configuration_error: Option<(libc::pid_t, AXError)>,
+    previous_frontmost: Option<FrontmostApplication>,
+    host_was_frontmost: bool,
+    frontmost_was_missing: bool,
+    startup_status_pending: bool,
+}
 
-    let output_host_bundle_id = std::env::var("__CFBundleIdentifier")
-        .ok()
-        .filter(|bundle_id| !bundle_id.is_empty());
-    eprintln!(
-        "Watching focused text outside the console host {}. Switch applications and type; press Ctrl-C to stop.",
-        output_host_bundle_id.as_deref().unwrap_or("<unknown>")
-    );
-
-    let mut configured_processes = HashSet::new();
-    let mut previous_state = None;
-    let mut previous_error = None;
-    let mut previous_configuration_error = None;
-    let mut host_was_frontmost = false;
-    let mut previous_frontmost = None;
-
-    loop {
-        let Some(frontmost) = frontmost_application() else {
-            eprintln!("[grammy] macOS did not report a frontmost application; retrying");
-            thread::sleep(DEFAULT_POLL_INTERVAL);
-            continue;
-        };
-
-        if previous_frontmost.as_ref() != Some(&frontmost) {
-            eprintln!(
-                "[grammy] detected frontmost app {} (pid={})",
-                frontmost.name, frontmost.pid
+impl MacOsTextExtractor {
+    pub fn new() -> Result<Self, String> {
+        if !request_accessibility_permission() {
+            return Err(
+                "Accessibility permission is required. Approve the prompt in System Settings > \
+                 Privacy & Security > Accessibility, then run grammy again."
+                    .to_owned(),
             );
-            previous_frontmost = Some(frontmost.clone());
         }
 
-        if output_host_bundle_id.as_deref() == Some(frontmost.bundle_id.as_str()) {
-            if !host_was_frontmost {
-                eprintln!(
-                    "[grammy] ignoring host app {} to prevent a console-output feedback loop",
-                    frontmost.name
-                );
+        Ok(Self {
+            output_host_bundle_id: std::env::var("__CFBundleIdentifier")
+                .ok()
+                .filter(|bundle_id| !bundle_id.is_empty()),
+            configured_processes: HashSet::new(),
+            previous_state: None,
+            previous_error: None,
+            previous_configuration_error: None,
+            previous_frontmost: None,
+            host_was_frontmost: false,
+            frontmost_was_missing: false,
+            startup_status_pending: true,
+        })
+    }
+}
+
+impl TextExtractor for MacOsTextExtractor {
+    fn poll(&mut self) -> Result<Vec<ExtractionEvent>, String> {
+        let mut events = Vec::new();
+
+        if self.startup_status_pending {
+            events.push(ExtractionEvent::Status(format!(
+                "watching focused text outside console host {}; switch applications and type; press Ctrl-C to stop",
+                self.output_host_bundle_id.as_deref().unwrap_or("<unknown>")
+            )));
+            self.startup_status_pending = false;
+        }
+
+        let Some(frontmost) = frontmost_application() else {
+            if !self.frontmost_was_missing {
+                events.push(ExtractionEvent::Status(
+                    "macOS did not report a frontmost application; retrying".to_owned(),
+                ));
             }
-            host_was_frontmost = true;
-            previous_state = None;
-            thread::sleep(DEFAULT_POLL_INTERVAL);
-            continue;
-        }
-        host_was_frontmost = false;
+            self.frontmost_was_missing = true;
+            return Ok(events);
+        };
+        self.frontmost_was_missing = false;
 
-        // SAFETY: The PID comes from NSRunningApplication and the returned
-        // Core Foundation object is owned by CFRetained.
+        if self.previous_frontmost.as_ref() != Some(&frontmost) {
+            events.push(ExtractionEvent::Status(format!(
+                "detected frontmost app {} (pid={})",
+                frontmost.name, frontmost.pid
+            )));
+            self.previous_frontmost = Some(frontmost.clone());
+        }
+
+        if self.output_host_bundle_id.as_deref() == Some(frontmost.bundle_id.as_str()) {
+            if !self.host_was_frontmost {
+                events.push(ExtractionEvent::Status(format!(
+                    "ignoring host app {} to prevent a console-output feedback loop",
+                    frontmost.name
+                )));
+            }
+            self.host_was_frontmost = true;
+            self.previous_state = None;
+            return Ok(events);
+        }
+        self.host_was_frontmost = false;
+
+        // SAFETY: The PID comes from NSRunningApplication and CFRetained owns
+        // the returned Core Foundation object.
         let application = unsafe { AXUIElement::new_application(frontmost.pid) };
 
-        match configure_application(&application, frontmost.pid, &mut configured_processes) {
-            Ok(()) => previous_configuration_error = None,
+        match configure_application(&application, frontmost.pid, &mut self.configured_processes) {
+            Ok(compatibility_requested) => {
+                self.previous_configuration_error = None;
+                if compatibility_requested {
+                    events.push(ExtractionEvent::Status(format!(
+                        "requested web accessibility compatibility for pid={}",
+                        frontmost.pid
+                    )));
+                }
+            }
             Err(error) if is_transient(error) => {
-                if previous_configuration_error != Some((frontmost.pid, error)) {
-                    eprintln!(
-                        "[grammy] {} (pid={}) compatibility setup will retry: {}",
+                if self.previous_configuration_error != Some((frontmost.pid, error)) {
+                    events.push(ExtractionEvent::Status(format!(
+                        "{} (pid={}) compatibility setup will retry: {}",
                         frontmost.name,
                         frontmost.pid,
                         describe_error(error)
-                    );
+                    )));
                 }
-                previous_configuration_error = Some((frontmost.pid, error));
+                self.previous_configuration_error = Some((frontmost.pid, error));
             }
             Err(error) => {
                 return Err(format!(
@@ -145,38 +173,51 @@ pub fn run() -> Result<(), String> {
 
         match focused_state(&application, &frontmost) {
             Ok(current) => {
-                previous_error = None;
-                if previous_state.as_ref() != Some(&current) {
+                self.previous_error = None;
+                if self.previous_state.as_ref() != Some(&current) {
                     match &current {
-                        FocusState::Text(snapshot) => emit_snapshot(snapshot)?,
-                        FocusState::Unavailable(diagnostic) => eprintln!(
-                            "[grammy] focused app={} pid={} role={} subrole={}; {}",
-                            diagnostic.application,
-                            diagnostic.pid,
-                            display_or_unknown(&diagnostic.role),
-                            display_or_unknown(&diagnostic.subrole),
-                            diagnostic.reason
-                        ),
+                        FocusState::Text(snapshot) => {
+                            events.push(ExtractionEvent::TextChanged(snapshot.clone()));
+                        }
+                        FocusState::Unavailable(diagnostic) => {
+                            events.push(ExtractionEvent::Status(format!(
+                                "focused app={} pid={} role={} subrole={}; {}",
+                                diagnostic.application,
+                                diagnostic.pid,
+                                display_or_unknown(&diagnostic.role),
+                                display_or_unknown(&diagnostic.subrole),
+                                diagnostic.reason
+                            )));
+                        }
                     }
                 }
-                previous_state = Some(current);
+                self.previous_state = Some(current);
             }
             Err(error) if is_transient(error) => {
-                if previous_error != Some((frontmost.pid, error)) {
-                    eprintln!(
-                        "[grammy] {} (pid={}) is temporarily unreadable: {}",
+                if self.previous_error != Some((frontmost.pid, error)) {
+                    events.push(ExtractionEvent::Status(format!(
+                        "{} (pid={}) is temporarily unreadable: {}",
                         frontmost.name,
                         frontmost.pid,
                         describe_error(error)
-                    );
+                    )));
                 }
-                previous_error = Some((frontmost.pid, error));
-                previous_state = None;
+                self.previous_error = Some((frontmost.pid, error));
+                self.previous_state = None;
             }
-            Err(error) => return Err(format!("Accessibility API failed with {error:?}")),
+            Err(error) => {
+                return Err(format!(
+                    "Accessibility API failed: {}",
+                    describe_error(error)
+                ));
+            }
         }
 
-        thread::sleep(DEFAULT_POLL_INTERVAL);
+        Ok(events)
+    }
+
+    fn poll_interval(&self) -> Duration {
+        DEFAULT_POLL_INTERVAL
     }
 }
 
@@ -196,8 +237,8 @@ fn frontmost_window_application() -> Option<FrontmostApplication> {
         CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements;
     let windows = CGWindowListCopyWindowInfo(options, kCGNullWindowID)?;
 
-    // Core Graphics documents each member of this array as a dictionary whose
-    // keys are CFStrings and whose values are arbitrary Core Foundation types.
+    // Core Graphics documents each member as a dictionary with CFString keys
+    // and arbitrary Core Foundation values.
     let windows =
         unsafe { CFRetained::cast_unchecked::<CFArray<CFDictionary<CFString, CFType>>>(windows) };
 
@@ -249,22 +290,11 @@ fn running_application(pid: libc::pid_t) -> Option<FrontmostApplication> {
     })
 }
 
-fn emit_snapshot(snapshot: &TextSnapshot) -> Result<(), String> {
-    // JSON Lines is deliberate: the next stage can debounce this stream and
-    // submit the latest snapshot to an LLM without parsing prose.
-    let json = serde_json::to_string(snapshot).map_err(|error| error.to_string())?;
-    let mut stdout = io::stdout().lock();
-    writeln!(stdout, "{json}").map_err(|error| error.to_string())?;
-    stdout.flush().map_err(|error| error.to_string())
-}
-
 fn display_or_unknown(value: &str) -> &str {
     if value.is_empty() { "<unknown>" } else { value }
 }
 
 fn request_accessibility_permission() -> bool {
-    // AXIsProcessTrustedWithOptions does not block for the user's response. A first
-    // run normally opens the macOS prompt and exits; the user then launches again.
     let key: &CFType = unsafe { kAXTrustedCheckOptionPrompt }.as_ref();
     let prompt: &CFType = CFBoolean::new(true).as_ref();
     let options = CFDictionary::<CFType, CFType>::from_slices(&[key], &[prompt]);
@@ -278,9 +308,9 @@ fn configure_application(
     application: &AXUIElement,
     pid: libc::pid_t,
     configured_processes: &mut HashSet<libc::pid_t>,
-) -> Result<(), AXError> {
+) -> Result<bool, AXError> {
     if configured_processes.contains(&pid) {
-        return Ok(());
+        return Ok(false);
     }
 
     // Chromium enables its native accessibility mode when assistive software
@@ -301,23 +331,17 @@ fn configure_application(
             AXError::CannotComplete | AXError::InvalidUIElement | AXError::APIDisabled => {
                 return Err(result);
             }
-            // Compatibility attributes are optional and vary by framework.
-            // The real focused-element query below remains authoritative.
             _ => {}
         }
     }
 
     configured_processes.insert(pid);
-    if manual == AXError::Success || enhanced == AXError::Success {
-        eprintln!("[grammy] requested web accessibility compatibility for pid={pid}");
-    }
-    Ok(())
+    Ok(manual == AXError::Success || enhanced == AXError::Success)
 }
 
 fn set_boolean_attribute(application: &AXUIElement, attribute: &str, value: &CFType) -> AXError {
     let attribute = CFString::from_str(attribute);
-    // SAFETY: The application element, attribute, and CFBoolean remain valid
-    // for the duration of the call.
+    // SAFETY: All arguments remain valid for the duration of the call.
     unsafe { application.set_attribute_value(&attribute, value) }
 }
 
@@ -451,8 +475,8 @@ fn copy_attribute(
     let attribute = CFString::from_str(attribute);
     let mut raw_value: *const CFType = ptr::null();
 
-    // SAFETY: `raw_value` is a valid out-pointer. On success, Copy semantics
-    // return a +1 retained Core Foundation object which CFRetained takes over.
+    // SAFETY: `raw_value` is a valid out-pointer. Successful Copy semantics
+    // return a +1 retained object which CFRetained takes over.
     let error = unsafe { element.copy_attribute_value(&attribute, NonNull::from(&mut raw_value)) };
 
     match error {
@@ -460,7 +484,7 @@ fn copy_attribute(
             let Some(raw_value) = NonNull::new(raw_value.cast_mut()) else {
                 return Ok(None);
             };
-            // SAFETY: Successful AX Copy calls return ownership at +1.
+            // SAFETY: A successful AX Copy call returns ownership at +1.
             Ok(Some(unsafe { CFRetained::from_raw(raw_value) }))
         }
         AXError::NoValue | AXError::AttributeUnsupported => Ok(None),
@@ -486,7 +510,7 @@ mod tests {
         TextSnapshot {
             pid: 42,
             application: "Test App".to_owned(),
-            role: "AXTextArea".to_owned(),
+            role: AX_TEXT_AREA.to_owned(),
             text: text.to_owned(),
         }
     }
