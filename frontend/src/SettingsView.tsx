@@ -1,4 +1,5 @@
 import type { FormEvent, ReactNode } from "react";
+import LocalModelsSettings from "./LocalModelsSettings";
 
 export type SettingsCategory = "general" | "shortcuts" | "privacy" | "models";
 
@@ -190,7 +191,7 @@ export default function SettingsView({
                 </SettingRow>
 
                 <SettingRow
-                  title="Network access"
+                  title="Captured text uploads"
                   description="Captured text is not currently transmitted to an external service."
                 >
                   <span className="setting-value">Disabled</span>
@@ -204,17 +205,9 @@ export default function SettingsView({
               <div className="settings-section-heading">
                 <p className="section-kicker">Rewrite engine</p>
                 <h2 id="model-settings-title">AI models</h2>
-                <p>Provider credentials, model selection, and rewrite instructions will live here.</p>
+                <p>Choose a compact GGUF model for local grammar correction and message rewriting.</p>
               </div>
-
-              <div className="model-empty-state">
-                <span className="model-glyph">AI</span>
-                <div>
-                  <h3>No provider configured</h3>
-                  <p>The current build captures text and rewrite intent locally. It does not send requests yet.</p>
-                </div>
-                <span className="coming-label">Next integration</span>
-              </div>
+              <LocalModelsSettings />
             </section>
           )}
         </div>

@@ -1,6 +1,7 @@
 use std::sync::Mutex;
 use std::thread;
 
+use crate::local_models::LocalModelManager;
 use crate::text_extractor::{ExtractionEvent, MacOsTextExtractor, TextExtractor, TextSnapshot};
 use serde::Serialize;
 use tauri::{
@@ -278,6 +279,7 @@ fn set_global_shortcut(
 pub fn run() {
     let app = tauri::Builder::default()
         .manage(AppState::new())
+        .manage(LocalModelManager::default())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, _shortcut, event| {
@@ -291,7 +293,10 @@ pub fn run() {
             get_app_state,
             set_listening,
             trigger_primary_action,
-            set_global_shortcut
+            set_global_shortcut,
+            crate::local_models::list_local_models,
+            crate::local_models::download_local_model,
+            crate::local_models::select_local_model
         ])
         .on_window_event(|window, event| {
             if window.label() == MAIN_WINDOW_LABEL

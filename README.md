@@ -14,6 +14,7 @@ For the complete designs and runtime diagrams, see:
 
 - [Tauri App Design](docs/tauri-app-design.md)
 - [Text Extractor Component Design](docs/text-extractor-design.md)
+- [Local Model Manager Design](docs/local-model-manager-design.md)
 
 The extraction feature is organized around a small platform-independent event
 boundary:
@@ -25,6 +26,7 @@ grammy/
 ├── src/                        all Rust code
 │   ├── main.rs                 Tauri executable
 │   ├── desktop.rs              state, commands, events, and shortcuts
+│   ├── local_models.rs         catalog, download, verification, and selection
 │   ├── bin/grammy-cli.rs       optional console extractor
 │   └── text_extractor/         shared extraction component
 └── frontend/                   self-contained React/Vite app
@@ -76,6 +78,12 @@ pipeline stages.
 Open the configuration view with the sidebar cog or `Command+,`. Settings are
 organized into General, Shortcuts, Privacy, and AI models; `Escape` or **Done**
 returns to live text.
+
+The **AI models** tab offers a curated set of local GGUF models. Downloads are
+streamed into Grammy's app-specific cache, verified with SHA-256, and renamed
+into place only after verification succeeds. The active model choice persists
+in the app configuration directory. This phase manages model files; local
+inference and rewrite generation are not connected yet.
 
 ### Background behavior
 
@@ -147,8 +155,10 @@ avoids relying on the system-wide focused-element endpoint, which can return
   application accessibility role is requested. Chrome can take a few seconds to
   expose its complete web accessibility tree after this activation.
 - Secure/password fields are always excluded.
-- Text stays local. The CLI writes it to standard output and the Tauri app holds
-  the latest value in memory. There is no network or LLM integration yet.
+- Captured text stays local. The CLI writes it to standard output and the Tauri
+  app holds the latest value in memory. Model downloads use the network, but no
+  captured text is included in those requests and LLM inference is not connected
+  yet.
 - Some applications do not expose editable text through Accessibility. This is
   especially common in custom-rendered editors, terminals, games, and apps with
   incomplete accessibility support. There is no safe API that guarantees access

@@ -2,4 +2,5 @@
 compile_error!("grammy currently supports macOS only");
 
 pub mod desktop;
+pub mod local_models;
 pub mod text_extractor;
