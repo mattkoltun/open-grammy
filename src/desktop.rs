@@ -3,10 +3,15 @@ use std::thread;
 
 use crate::text_extractor::{ExtractionEvent, MacOsTextExtractor, TextExtractor, TextSnapshot};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{
+    AppHandle, Emitter, Manager, State, WindowEvent,
+    menu::{Menu, MenuItem, PredefinedMenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 const DEFAULT_SHORTCUT: &str = "CommandOrControl+Shift+G";
+const MAIN_WINDOW_LABEL: &str = "main";
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -51,6 +56,48 @@ fn broadcast_state(app: &AppHandle) -> AppSnapshot {
     let snapshot = app.state::<AppState>().read();
     let _ = app.emit("app-state", snapshot.clone());
     snapshot
+}
+
+fn show_main_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+fn install_tray(app: &mut tauri::App) -> tauri::Result<()> {
+    let show = MenuItem::with_id(app, "show", "Show Grammy", true, None::<&str>)?;
+    let separator = PredefinedMenuItem::separator(app)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit Grammy", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&show, &separator, &quit])?;
+
+    let mut tray = TrayIconBuilder::with_id("grammy")
+        .tooltip("Grammy — writing assistant")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "show" => show_main_window(app),
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show_main_window(tray.app_handle());
+            }
+        });
+
+    if let Some(icon) = app.default_window_icon() {
+        tray = tray.icon(icon.clone());
+    }
+
+    tray.build(app)?;
+    Ok(())
 }
 
 fn request_rewrite(app: &AppHandle) -> AppSnapshot {
@@ -229,7 +276,7 @@ fn set_global_shortcut(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .manage(AppState::new())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
@@ -246,11 +293,32 @@ pub fn run() {
             trigger_primary_action,
             set_global_shortcut
         ])
+        .on_window_event(|window, event| {
+            if window.label() == MAIN_WINDOW_LABEL
+                && let WindowEvent::CloseRequested { api, .. } = event
+            {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
         .setup(|app| {
+            install_tray(app)?;
             app.global_shortcut().register(DEFAULT_SHORTCUT)?;
             start_text_extractor(app.handle().clone());
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running Grammy");
+        .build(tauri::generate_context!())
+        .expect("error while building Grammy");
+
+    app.run(|app, event| {
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Reopen {
+            has_visible_windows,
+            ..
+        } = event
+            && !has_visible_windows
+        {
+            show_main_window(app);
+        }
+    });
 }

@@ -73,6 +73,17 @@ The default global shortcut is `CommandOrControl+Shift+G`, which resolves to
 updates the shared UI state. The LLM request and text replacement are the next
 pipeline stages.
 
+### Background behavior
+
+- Closing the main window hides it instead of terminating Grammy.
+- The extractor, managed state, and global shortcut continue running while the
+  window is hidden.
+- Left-click the Grammy menu-bar icon to restore and focus the window.
+- Right-click the menu-bar icon for **Show Grammy** and **Quit Grammy**.
+- Clicking Grammy in the Dock after all windows are hidden restores the window.
+- Use **Quit Grammy** or the standard macOS `Command+Q` action to stop the
+  background process.
+
 Create a macOS application bundle with:
 
 ```sh

@@ -12,6 +12,7 @@ concerns that should not live in the text extractor:
 - application lifecycle;
 - in-memory product state;
 - global shortcut registration;
+- menu-bar tray ownership and window lifecycle;
 - the background extraction loop;
 - Rust-to-UI commands and events;
 - the main desktop window.
@@ -32,6 +33,7 @@ flowchart LR
     UI["Webview UI<br/>TypeScript + CSS"]
     Commands["Tauri commands<br/>invoke"]
     Shortcut["Global shortcut plugin<br/>Cmd + Shift + G"]
+    Tray["Menu-bar tray<br/>show / quit"]
     Rewrite["Rewrite pipeline<br/>next component"]
 
     Apps -->|Accessibility value| AX
@@ -40,6 +42,7 @@ flowchart LR
     State --> Events --> UI
     UI --> Commands --> State
     Shortcut -->|rewrite requested| State
+    Tray -->|restore window| UI
     State -. future .-> Rewrite
 ```
 
@@ -99,6 +102,7 @@ selected shortcut, without persisting captured text.
 sequenceDiagram
     participant Tauri as Tauri setup
     participant Shortcut as Global shortcut plugin
+    participant Tray as Menu-bar tray
     participant Worker as Extractor thread
     participant State as AppState
     participant UI as Webview UI
@@ -122,7 +126,38 @@ sequenceDiagram
     Shortcut->>Tauri: Shortcut pressed
     Tauri->>State: Increment shortcutHits
     Tauri-->>UI: emit rewrite-requested + app-state
+
+    UI->>Tauri: Main window close requested
+    Tauri->>UI: Prevent close and hide window
+    Note over Worker,State: Extraction and state continue without a visible window
+    Tray->>Tauri: Show Grammy or left click
+    Tauri->>UI: Show, unminimize, and focus main window
+    Tray->>Tauri: Quit Grammy
+    Tauri->>Tauri: Exit process
 ```
+
+## Background lifecycle
+
+The main window is a view onto process-owned state; it does not own the worker.
+Tauri's global window-event handler intercepts `CloseRequested`, prevents window
+destruction, and hides the existing webview. Because the application, managed
+state, tray, shortcut plugin, and extractor thread remain alive, background
+capture continues normally.
+
+The main window can be restored through three paths:
+
+1. Left-click the menu-bar icon.
+2. Choose **Show Grammy** from the tray menu.
+3. Reopen Grammy from the macOS Dock while no window is visible.
+
+All three paths call the same `show_main_window` helper, which unminimizes,
+shows, and focuses the existing window. The tray's **Quit Grammy** item calls
+the application exit path. Standard macOS Quit remains available as well.
+
+The application intentionally retains its Dock icon. It behaves like a regular
+desktop app when its window is open and like a background utility after the
+window is closed. It can later switch to `ActivationPolicy::Accessory` if a
+menu-bar-only experience is preferred.
 
 ## Backend commands
 
