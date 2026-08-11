@@ -1,2 +1,5 @@
-/target
-
+/node_modules/
+/frontend/dist/
+/gen/
+/target/
+.DS_Store

@@ -49,7 +49,8 @@ The current component does not:
 
 ```text
 src/
-├── main.rs
+├── lib.rs
+├── bin/grammy-cli.rs
 └── text_extractor/
     ├── mod.rs
     └── macos.rs
@@ -57,15 +58,19 @@ src/
 
 | File | Responsibility |
 | --- | --- |
-| `src/main.rs` | Creates the extractor, polls it, and renders events. |
+| `src/lib.rs` | Exposes the extractor as a reusable Rust library. |
+| `src/bin/grammy-cli.rs` | Creates the extractor, polls it, and renders console events. |
 | `src/text_extractor/mod.rs` | Defines shared event models and the platform-independent `TextExtractor` trait. |
 | `src/text_extractor/macos.rs` | Implements application discovery, Accessibility setup, focused-element lookup, filtering, extraction, and deduplication for macOS. |
+
+The Tauri consumer and its state flow are described in the
+[Tauri App Design](tauri-app-design.md).
 
 ## Component architecture
 
 ```mermaid
 flowchart TB
-    Main["main.rs<br/>Application event consumer"]
+    Main["grammy-cli.rs<br/>Console event consumer"]
     Contract["text_extractor/mod.rs<br/>TextExtractor trait<br/>ExtractionEvent<br/>TextSnapshot"]
     Mac["text_extractor/macos.rs<br/>MacOsTextExtractor"]
 
@@ -187,7 +192,7 @@ flowchart TD
 
 ```mermaid
 sequenceDiagram
-    participant Main as main.rs
+    participant Main as grammy-cli.rs
     participant Extractor as MacOsTextExtractor
     participant CG as Core Graphics
     participant AppKit as NSWorkspace
@@ -366,7 +371,8 @@ These return `Err(String)` to the application loop.
 
 ## Output behavior
 
-The extractor itself does not serialize or print events. `main.rs` owns output:
+The extractor itself does not serialize or print events. `grammy-cli.rs` owns
+console output:
 
 - `TextChanged` is serialized as one JSON object per line on standard output.
 - `Status` is printed with a `[grammy]` prefix on standard error.
@@ -457,4 +463,3 @@ Recommended future modules:
 | Secure-field hard exclusion | Prevents password extraction by design. |
 | Console-host exclusion | Prevents recursive output capture. |
 | Status events instead of silent failure | Makes application-specific Accessibility gaps observable and diagnosable. |
-

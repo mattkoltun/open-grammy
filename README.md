@@ -1,8 +1,8 @@
 # grammy
 
-`grammy` is the first prototype slice of a macOS writing assistant. It reads
-the complete value of the currently focused editable control and writes a JSON
-record whenever that value changes.
+`grammy` is a macOS writing-assistant prototype. Its reusable Rust extractor
+reads the complete value of the currently focused editable control. A Tauri 2
+desktop app now owns that extractor, the shared UI state, and global shortcuts.
 
 It deliberately uses the macOS Accessibility API instead of recording global
 keystrokes. Reading the editor value preserves the real state after selection
@@ -10,18 +10,29 @@ replacement, deletion, paste, undo, autocorrect, and input-method composition.
 
 ## Architecture
 
-For the complete component design, runtime diagrams, state model, and extension
-points, see [Text Extractor Component Design](docs/text-extractor-design.md).
+For the complete designs and runtime diagrams, see:
+
+- [Tauri App Design](docs/tauri-app-design.md)
+- [Text Extractor Component Design](docs/text-extractor-design.md)
 
 The extraction feature is organized around a small platform-independent event
 boundary:
 
 ```text
-src/
-├── main.rs                     console event consumer
-└── text_extractor/
-    ├── mod.rs                  TextExtractor trait and shared event models
-    └── macos.rs                macOS Accessibility/Core Graphics implementation
+grammy/
+├── Cargo.toml                  one Rust package
+├── tauri.conf.json             desktop and frontend configuration
+├── src/                        all Rust code
+│   ├── main.rs                 Tauri executable
+│   ├── desktop.rs              state, commands, events, and shortcuts
+│   ├── bin/grammy-cli.rs       optional console extractor
+│   └── text_extractor/         shared extraction component
+└── frontend/                   self-contained React/Vite app
+    ├── package.json
+    └── src/
+        ├── App.tsx
+        ├── main.tsx
+        └── styles.css
 ```
 
 `MacOsTextExtractor` emits two event types:
@@ -31,29 +42,55 @@ src/
 - `Status(String)` contains permission, focus, compatibility, and diagnostic
   information.
 
-The extractor does not serialize JSON, call an LLM, or render UI. `main.rs` is
-currently the consumer that renders text events as JSON Lines and status events
-to standard error. This separation lets future consumers use the same events:
+The extractor does not serialize JSON, call an LLM, or render UI. Both the CLI
+and Tauri backend consume the same library events. This separation lets the
+next pipeline use the same events:
 
 ```text
 TextExtractor → debounce/rewrite pipeline → suggestion overlay → text replacement
 ```
 
-Likely next modules are `rewrite_pipeline` for debouncing and LLM requests,
-`suggestion_ui` for the corner overlay, and `text_replacer` for applying a chosen
-suggestion. None of those modules need to depend directly on macOS Accessibility
-internals.
+Likely next modules are `rewrite_pipeline` for debouncing and LLM requests and
+`text_replacer` for applying a chosen suggestion. Neither module needs to depend
+directly on macOS Accessibility internals.
 
-## Run
+## Run the desktop app
+
+Install the frontend dependencies once, then start Tauri:
 
 ```sh
-cargo run
+npm install
+npm run dev
+```
+
+On first launch, enable **Grammy** (or the development binary) in **System
+Settings > Privacy & Security > Accessibility**, then restart the app. The
+permission belongs to the Tauri app; permission previously granted to Terminal
+for the CLI does not automatically transfer to it.
+
+The default global shortcut is `CommandOrControl+Shift+G`, which resolves to
+`Command+Shift+G` on macOS. It currently emits a rewrite-request event and
+updates the shared UI state. The LLM request and text replacement are the next
+pipeline stages.
+
+Create a macOS application bundle with:
+
+```sh
+npm run build
+```
+
+The resulting `Grammy.app` is written below `target/release/bundle/macos/`.
+
+## Run the console extractor
+
+```sh
+cargo run --bin grammy-cli
 ```
 
 On the first run, macOS asks for Accessibility access. Enable the requesting
 terminal or binary in **System Settings > Privacy & Security > Accessibility**,
-then run `cargo run` again. Type in TextEdit, Notes, Safari, or another app and
-the process emits JSON Lines such as:
+then run `cargo run --bin grammy-cli` again. Type in TextEdit, Notes, Safari, or
+another app and the process emits JSON Lines such as:
 
 ```json
 {"pid":1234,"application":"TextEdit","role":"AXTextArea","text":"The complete current text"}
@@ -95,8 +132,8 @@ avoids relying on the system-wide focused-element endpoint, which can return
   application accessibility role is requested. Chrome can take a few seconds to
   expose its complete web accessibility tree after this activation.
 - Secure/password fields are always excluded.
-- Text stays local and is only written to standard output. There is no network
-  or LLM integration in this slice.
+- Text stays local. The CLI writes it to standard output and the Tauri app holds
+  the latest value in memory. There is no network or LLM integration yet.
 - Some applications do not expose editable text through Accessibility. This is
   especially common in custom-rendered editors, terminals, games, and apps with
   incomplete accessibility support. There is no safe API that guarantees access
@@ -107,7 +144,8 @@ avoids relying on the system-wide focused-element endpoint, which can return
 
 ## Next boundary
 
-The JSON stream is the integration point for the next phase: debounce changes,
-send only explicitly allowed text to an LLM, and show a suggestion overlay. Text
-replacement should use the focused element's selected-text/value attributes when
-available, with clipboard paste as a fallback.
+The extractor event stream and Tauri's `rewrite-requested` action are the
+integration points for the next phase: debounce changes, send only explicitly
+allowed text to an LLM, and show a suggestion overlay. Text replacement should
+use the focused element's selected-text/value attributes when available, with
+clipboard paste as a fallback.
