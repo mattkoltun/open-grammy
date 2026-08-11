@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import SettingsView from "./SettingsView";
+import type { SettingsCategory } from "./SettingsView";
 
 interface TextSnapshot {
   pid: number;
@@ -48,6 +50,8 @@ function plural(count: number, singular: string): string {
 }
 
 export default function App() {
+  const [view, setView] = useState<"live" | "settings">("live");
+  const [settingsCategory, setSettingsCategory] = useState<SettingsCategory>("general");
   const [state, setState] = useState(previewState);
   const [activities, setActivities] = useState<ActivityEntry[]>([]);
   const [shortcut, setShortcut] = useState(previewState.shortcut);
@@ -133,6 +137,26 @@ export default function App() {
     };
   }, [addActivity, applySnapshot]);
 
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.metaKey && event.key === ",") {
+        event.preventDefault();
+        setSettingsCategory("general");
+        setView("settings");
+      } else if (event.key === "Escape" && view === "settings") {
+        setView("live");
+      }
+    }
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [view]);
+
+  function openSettings(category: SettingsCategory = "general") {
+    setSettingsCategory(category);
+    setView("settings");
+  }
+
   async function toggleListening() {
     const enabled = !stateRef.current.listening;
     if (!isTauri) {
@@ -199,13 +223,29 @@ export default function App() {
         </div>
 
         <nav className="navigation" aria-label="Workspace">
-          <button className="nav-item active" type="button">
+          <button
+            className={`nav-item${view === "live" ? " active" : ""}`}
+            type="button"
+            onClick={() => setView("live")}
+          >
             <span className="nav-dot" />
             Live text
           </button>
           <button className="nav-item" type="button" disabled>
             Rewrites
             <span className="soon">soon</span>
+          </button>
+          <button
+            className={`nav-item settings-nav-item${view === "settings" ? " active" : ""}`}
+            type="button"
+            onClick={() => openSettings()}
+          >
+            <svg className="settings-icon" viewBox="0 0 20 20" aria-hidden="true">
+              <path d="M8.7 2.5h2.6l.5 1.9c.4.2.8.4 1.2.7l1.9-.6 1.3 2.3-1.4 1.3c0 .3.1.6.1.9s0 .6-.1.9l1.4 1.3-1.3 2.3-1.9-.6c-.4.3-.8.5-1.2.7l-.5 1.9H8.7l-.5-1.9c-.4-.2-.8-.4-1.2-.7l-1.9.6-1.3-2.3 1.4-1.3A5.7 5.7 0 0 1 5.1 9c0-.3 0-.6.1-.9L3.8 6.8l1.3-2.3 1.9.6c.4-.3.8-.5 1.2-.7l.5-1.9Z" />
+              <circle cx="10" cy="9" r="2.4" />
+            </svg>
+            Settings
+            <span className="nav-shortcut">⌘,</span>
           </button>
         </nav>
 
@@ -224,8 +264,10 @@ export default function App() {
         </div>
       </aside>
 
-      <main className="workspace">
-        <header className="topbar">
+      <main className={`workspace${view === "settings" ? " settings-workspace" : ""}`}>
+        {view === "live" ? (
+          <div className="workspace-view live-view">
+            <header className="topbar">
           <div>
             <p className="eyebrow">Desktop text context</p>
             <h1>Live text</h1>
@@ -239,9 +281,9 @@ export default function App() {
             <span className="pulse-wrap"><span className="pulse" /></span>
             <span>{state.listening ? "Listening" : "Paused"}</span>
           </button>
-        </header>
+            </header>
 
-        <section className="capture-section" aria-labelledby="capture-title">
+            <section className="capture-section" aria-labelledby="capture-title">
           <div className="section-heading">
             <div>
               <p className="section-kicker">Focused editor</p>
@@ -261,37 +303,32 @@ export default function App() {
           >
             {latest?.text || "Focus an editable field in another application and begin typing."}
           </div>
-        </section>
+            </section>
 
-        <section className="control-section" aria-label="Rewrite control">
+            <section className="control-section" aria-label="Rewrite control">
           <div className="control-copy">
             <p className="section-kicker">Primary action</p>
             <h2>Rewrite captured text</h2>
             <p>The Rust backend registers this shortcut globally, so it works while Grammy is in the background.</p>
           </div>
 
-          <form className="shortcut-form" onSubmit={(event) => void saveShortcut(event)}>
-            <label htmlFor="shortcut-input">Global shortcut</label>
-            <div className="shortcut-row">
-              <input
-                id="shortcut-input"
-                value={shortcut}
-                onChange={(event) => setShortcut(event.target.value)}
-                spellCheck={false}
-                autoComplete="off"
-              />
-              <button className="button secondary" type="submit">Save</button>
-            </div>
-            <p className="field-message" role="alert">{shortcutError}</p>
-          </form>
+              <button
+                className="shortcut-summary"
+                type="button"
+                onClick={() => openSettings("shortcuts")}
+              >
+                <span>Global shortcut</span>
+                <code>{state.shortcut}</code>
+                <small>Change in Settings</small>
+              </button>
 
           <button className="button primary" type="button" onClick={() => void requestRewrite()}>
             Request rewrite
             <span aria-hidden="true">↗</span>
           </button>
-        </section>
+            </section>
 
-        <section className="activity-section" aria-labelledby="activity-title">
+            <section className="activity-section" aria-labelledby="activity-title">
           <div className="activity-heading">
             <h2 id="activity-title">Activity</h2>
             <span>{plural(state.shortcutHits, "request")}</span>
@@ -309,7 +346,22 @@ export default function App() {
               </li>
             ))}
           </ol>
-        </section>
+            </section>
+          </div>
+        ) : (
+          <SettingsView
+            category={settingsCategory}
+            listening={state.listening}
+            extractorReady={state.extractorReady}
+            shortcut={shortcut}
+            shortcutError={shortcutError}
+            onCategoryChange={setSettingsCategory}
+            onClose={() => setView("live")}
+            onToggleListening={() => void toggleListening()}
+            onShortcutChange={setShortcut}
+            onShortcutSave={(event) => void saveShortcut(event)}
+          />
+        )}
       </main>
     </div>
   );

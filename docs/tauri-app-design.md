@@ -66,6 +66,7 @@ grammy/
 │   ├── index.html                   webview document
 │   └── src/
 │       ├── App.tsx                  React state bridge and interface
+│       ├── SettingsView.tsx         expandable configuration categories
 │       ├── main.tsx                 React entry point
 │       └── styles.css               application presentation
 └── package.json                     workspace and Tauri CLI scripts
@@ -187,6 +188,22 @@ The interface currently provides:
 - capture and rewrite-request counters;
 - editable global shortcut registration;
 - a small in-memory activity feed.
+
+### Configuration view
+
+The sidebar cog opens an in-window settings workspace; it does not create a
+second native window. `Command+,` opens it and `Escape` returns to live text.
+The view begins with four categories designed to accept additional setting rows:
+
+- **General** controls background listening and reports extractor readiness.
+- **Shortcuts** owns the editable system-wide rewrite shortcut.
+- **Privacy** exposes enforced secure-field, memory, and network boundaries.
+- **AI models** marks the provider configuration boundary without presenting
+  controls that are not implemented yet.
+
+Existing application state remains authoritative. Interactive setting rows call
+the same Tauri commands as the live workspace, so the configuration view does
+not create a second preferences store or duplicate native state.
 
 ## Failure handling
 

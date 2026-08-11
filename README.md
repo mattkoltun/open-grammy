@@ -73,6 +73,10 @@ The default global shortcut is `CommandOrControl+Shift+G`, which resolves to
 updates the shared UI state. The LLM request and text replacement are the next
 pipeline stages.
 
+Open the configuration view with the sidebar cog or `Command+,`. Settings are
+organized into General, Shortcuts, Privacy, and AI models; `Escape` or **Done**
+returns to live text.
+
 ### Background behavior
 
 - Closing the main window hides it instead of terminating Grammy.
