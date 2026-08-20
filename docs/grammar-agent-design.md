@@ -10,8 +10,10 @@ The grammar feature is split into two deliberately small modules:
   one model request.
 
 The Tauri desktop layer is the controller. It chooses when work is allowed and
-which captured snapshot and active model are passed to the agent. Neither the
-extractor nor the React UI depends directly on llama.cpp.
+which captured snapshot and active model are passed to the agent. After a
+successful completion, the controller replaces the text only if the original
+application is still frontmost and the captured value is unchanged. Neither
+the extractor nor the React UI depends directly on llama.cpp.
 
 ## Explicit invocation flow
 
@@ -35,6 +37,8 @@ sequenceDiagram
     LLM->>LLM: Lazy-load/reuse GGUF and generate locally
     LLM-->>Agent: corrected text
     Agent-->>Desktop: GrammarEdit
+    Desktop->>Desktop: Verify focused app and original text
+    Desktop->>Desktop: Replace AXValue
     Desktop->>State: Save RewriteSnapshot in memory
     Desktop-->>UI: emit app-state
 ```

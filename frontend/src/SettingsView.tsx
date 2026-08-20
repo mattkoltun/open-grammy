@@ -189,7 +189,7 @@ export default function SettingsView({
               </div>
 
               <p className="settings-note">
-                Use Tauri shortcut syntax, for example <code>CommandOrControl+Shift+G</code>.
+                Use Tauri shortcut syntax, for example <code>Alt+CommandOrControl+G</code> (Option+Command+G on macOS).
               </p>
             </section>
           )}

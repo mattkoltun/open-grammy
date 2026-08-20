@@ -32,7 +32,7 @@ flowchart LR
     Events["Tauri events<br/>app-state"]
     UI["Webview UI<br/>TypeScript + CSS"]
     Commands["Tauri commands<br/>invoke"]
-    Shortcut["Global shortcut plugin<br/>Cmd + Shift + G"]
+    Shortcut["Global shortcut plugin<br/>Option + Command + G"]
     Tray["Menu-bar tray<br/>show / quit"]
     Agent["GrammarAgent<br/>light-edit policy"]
     LLM["LlamaCppLlm<br/>GGUF + Metal"]
@@ -116,7 +116,7 @@ sequenceDiagram
     participant State as AppState
     participant UI as Webview UI
 
-    Tauri->>Shortcut: Register CommandOrControl+Shift+G
+    Tauri->>Shortcut: Register Alt+CommandOrControl+G
     Tauri->>Worker: Start with cloned AppHandle
     Worker->>Worker: Construct MacOsTextExtractor
     Worker->>State: extractorReady = true

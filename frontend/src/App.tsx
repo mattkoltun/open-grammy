@@ -53,7 +53,7 @@ const previewState: AppSnapshot = {
     role: "AXTextArea",
     text: "Start typing in another application. The focused editable text will appear here.",
   },
-  shortcut: "CommandOrControl+Shift+G",
+  shortcut: "Alt+CommandOrControl+G",
   shortcutHits: 0,
   eventCount: 1,
   rewriteInProgress: false,
@@ -394,7 +394,7 @@ export default function App() {
                   <div>
                     <p className="section-kicker">Grammar agent</p>
                     <h2 id="rewrite-result-title">
-                      {state.rewriteInProgress ? "Creating a light edit" : state.rewriteError ? "Rewrite unavailable" : "Suggested text"}
+                      {state.rewriteInProgress ? "Creating a light edit" : state.rewriteError ? "Rewrite unavailable" : "Text replaced"}
                     </h2>
                   </div>
                   {state.latestRewrite && !state.rewriteInProgress && !state.rewriteError && (

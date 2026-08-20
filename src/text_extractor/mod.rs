@@ -4,7 +4,7 @@ use serde::Serialize;
 
 mod macos;
 
-pub use macos::MacOsTextExtractor;
+pub use macos::{MacOsTextExtractor, replace_focused_text};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct TextSnapshot {

@@ -17,10 +17,11 @@ libc = "0.2"
 llama-cpp-2 = { version = "=0.1.153", default-features = false, features = ["metal"] }
 llama-cpp-sys-2 = { version = "=0.1.153", default-features = false, features = ["metal"] }
 objc2 = "0.6.4"
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSRunningApplication", "NSWorkspace", "libc", "std"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSPasteboard", "NSRunningApplication", "NSWorkspace", "libc", "std"] }
 objc2-application-services = { version = "0.3.2", default-features = false, features = ["AXError", "AXUIElement", "HIServices", "libc"] }
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["CFArray", "CFAttributedString", "CFDictionary", "CFNumber", "CFString", "std"] }
-objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["CGWindow", "std"] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["CGEvent", "CGEventTypes", "CGRemoteOperation", "CGWindow", "libc", "std"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSString", "std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }

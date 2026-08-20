@@ -5,7 +5,9 @@ use std::{fs, path::PathBuf};
 use crate::grammar_agent::{DEFAULT_LIGHT_EDIT_SYSTEM_PROMPT, GrammarAgent};
 use crate::llm::{LlamaCppLlm, ModelTarget};
 use crate::local_models::{LocalModelManager, active_local_model};
-use crate::text_extractor::{ExtractionEvent, MacOsTextExtractor, TextExtractor, TextSnapshot};
+use crate::text_extractor::{
+    ExtractionEvent, MacOsTextExtractor, TextExtractor, TextSnapshot, replace_focused_text,
+};
 use serde::Serialize;
 use tauri::{
     AppHandle, Emitter, Manager, State, WindowEvent,
@@ -14,7 +16,7 @@ use tauri::{
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
-const DEFAULT_SHORTCUT: &str = "CommandOrControl+Shift+G";
+const DEFAULT_SHORTCUT: &str = "Alt+CommandOrControl+G";
 const MAIN_WINDOW_LABEL: &str = "main";
 const SETTINGS_FILENAME: &str = "settings.json";
 
@@ -240,11 +242,10 @@ fn request_rewrite(app: &AppHandle) -> AppSnapshot {
             family: active_model.family.clone(),
             path: active_model.path.clone(),
         };
-        let result = task_app.state::<GrammarAgent>().light_edit(
-            model_target,
-            source.text.clone(),
-            system_prompt,
-        );
+        let result = task_app
+            .state::<GrammarAgent>()
+            .light_edit(model_target, source.text.clone(), system_prompt)
+            .and_then(|edit| replace_focused_text(&source, &edit.output).map(|_| edit));
 
         {
             let state = task_app.state::<AppState>();
@@ -265,7 +266,7 @@ fn request_rewrite(app: &AppHandle) -> AppSnapshot {
                         output: edit.output,
                     });
                     snapshot.rewrite_error = None;
-                    snapshot.status = format!("Light edit ready for {}", source.application);
+                    snapshot.status = format!("Light edit applied to {}", source.application);
                 }
                 Err(error) => {
                     snapshot.rewrite_error = Some(error.clone());

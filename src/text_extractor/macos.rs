@@ -1,9 +1,10 @@
 use std::collections::HashSet;
 use std::ptr::{self, NonNull};
+use std::thread;
 use std::time::Duration;
 
 use objc2::rc::autoreleasepool;
-use objc2_app_kit::{NSRunningApplication, NSWorkspace};
+use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString, NSRunningApplication, NSWorkspace};
 use objc2_application_services::{
     AXError, AXIsProcessTrustedWithOptions, AXUIElement, kAXTrustedCheckOptionPrompt,
 };
@@ -11,9 +12,10 @@ use objc2_core_foundation::{
     CFArray, CFAttributedString, CFBoolean, CFDictionary, CFNumber, CFRetained, CFString, CFType,
 };
 use objc2_core_graphics::{
-    CGWindowListCopyWindowInfo, CGWindowListOption, kCGNullWindowID, kCGWindowLayer,
-    kCGWindowOwnerPID,
+    CGEvent, CGEventFlags, CGEventTapLocation, CGWindowListCopyWindowInfo, CGWindowListOption,
+    kCGNullWindowID, kCGWindowLayer, kCGWindowOwnerPID,
 };
+use objc2_foundation::NSString;
 
 use super::{ExtractionEvent, TextExtractor, TextSnapshot};
 
@@ -65,6 +67,141 @@ pub struct MacOsTextExtractor {
     host_was_frontmost: bool,
     frontmost_was_missing: bool,
     startup_status_pending: bool,
+}
+
+/// Replace the captured value only if the same application still owns the
+/// focused editable control and its contents have not changed.
+pub fn replace_focused_text(snapshot: &TextSnapshot, replacement: &str) -> Result<(), String> {
+    let Some(frontmost) = frontmost_application() else {
+        return Err("The originating application is no longer frontmost".into());
+    };
+    if frontmost.pid != snapshot.pid {
+        return Err("The focused application changed while the light edit was running".into());
+    }
+
+    // SAFETY: The PID comes from NSRunningApplication and the returned AX
+    // element is retained for the duration of this operation.
+    let application = unsafe { AXUIElement::new_application(frontmost.pid) };
+    let Some(focused) = copy_attribute(&application, AX_FOCUSED_UI_ELEMENT)
+        .map_err(|error| {
+            format!(
+                "Could not locate the focused control: {}",
+                describe_error(error)
+            )
+        })?
+        .and_then(|value| value.downcast::<AXUIElement>().ok())
+    else {
+        return Err("The originating application no longer exposes a focused control".into());
+    };
+
+    let mut candidate = focused;
+    for _ in 0..=MAX_ANCESTOR_DEPTH {
+        let role = copy_string_attribute(&candidate, AX_ROLE)
+            .map_err(|error| {
+                format!(
+                    "Could not inspect the focused control: {}",
+                    describe_error(error)
+                )
+            })?
+            .unwrap_or_default();
+        let subrole = copy_string_attribute(&candidate, AX_SUBROLE)
+            .map_err(|error| {
+                format!(
+                    "Could not inspect the focused control: {}",
+                    describe_error(error)
+                )
+            })?
+            .unwrap_or_default();
+        if subrole == AX_SECURE_TEXT_FIELD {
+            return Err("The originating control is a secure text field".into());
+        }
+
+        let is_editor_role = matches!(role.as_str(), AX_TEXT_FIELD | AX_TEXT_AREA | AX_COMBO_BOX);
+        if (is_editor_role
+            || is_attribute_settable(&candidate, AX_VALUE)
+                .map_err(|error| describe_error(error).to_owned())?)
+            && let Some(current_text) =
+                copy_text_attribute(&candidate, AX_VALUE).map_err(|error| {
+                    format!(
+                        "Could not reread the focused text: {}",
+                        describe_error(error)
+                    )
+                })?
+        {
+            if current_text != snapshot.text {
+                return Err("The captured text changed while the light edit was running".into());
+            }
+            if is_attribute_settable(&candidate, AX_VALUE).unwrap_or(false) {
+                let value = CFString::from_str(replacement);
+                let attribute = CFString::from_str(AX_VALUE);
+                // SAFETY: The attribute and value remain valid for the call.
+                let error = unsafe { candidate.set_attribute_value(&attribute, &value) };
+                if error == AXError::Success {
+                    thread::sleep(Duration::from_millis(30));
+                    if copy_text_attribute(&candidate, AX_VALUE)
+                        .ok()
+                        .flatten()
+                        .as_deref()
+                        == Some(replacement)
+                    {
+                        return Ok(());
+                    }
+                }
+            }
+
+            return replace_with_paste(replacement);
+        }
+
+        let Some(parent) = copy_attribute(&candidate, AX_PARENT)
+            .map_err(|error| {
+                format!(
+                    "Could not inspect the focused control: {}",
+                    describe_error(error)
+                )
+            })?
+            .and_then(|value| value.downcast::<AXUIElement>().ok())
+        else {
+            break;
+        };
+        candidate = parent;
+    }
+
+    Err("The originating control is no longer an editable text field".into())
+}
+
+fn replace_with_paste(replacement: &str) -> Result<(), String> {
+    let pasteboard = NSPasteboard::generalPasteboard();
+    let value = NSString::from_str(replacement);
+    if pasteboard.clearContents() == 0
+        || !pasteboard.setString_forType(&value, unsafe { NSPasteboardTypeString })
+    {
+        return Err(
+            "The editor rejected direct replacement, and Grammy could not prepare a paste".into(),
+        );
+    }
+
+    // Web editors commonly expose AXValue as readable but not writable. The
+    // native paste path handles those controls after the focused value check
+    // above has confirmed that this is still the original field.
+    let command_down = CGEvent::new_keyboard_event(None, 0, true)
+        .ok_or_else(|| "Could not create the select-all keyboard event".to_string())?;
+    CGEvent::set_flags(Some(&command_down), CGEventFlags::MaskCommand);
+    CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&command_down));
+    let command_up = CGEvent::new_keyboard_event(None, 0, false)
+        .ok_or_else(|| "Could not create the select-all keyboard event".to_string())?;
+    CGEvent::set_flags(Some(&command_up), CGEventFlags::MaskCommand);
+    CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&command_up));
+
+    let paste_down = CGEvent::new_keyboard_event(None, 9, true)
+        .ok_or_else(|| "Could not create the paste keyboard event".to_string())?;
+    CGEvent::set_flags(Some(&paste_down), CGEventFlags::MaskCommand);
+    CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&paste_down));
+    let paste_up = CGEvent::new_keyboard_event(None, 9, false)
+        .ok_or_else(|| "Could not create the paste keyboard event".to_string())?;
+    CGEvent::set_flags(Some(&paste_up), CGEventFlags::MaskCommand);
+    CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&paste_up));
+    thread::sleep(Duration::from_millis(80));
+    Ok(())
 }
 
 impl MacOsTextExtractor {
