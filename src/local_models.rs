@@ -128,6 +128,14 @@ pub struct LocalModelCatalog {
     downloading_model_id: Option<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActiveLocalModel {
+    pub id: String,
+    pub name: String,
+    pub family: String,
+    pub path: PathBuf,
+}
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct DownloadProgress {
@@ -263,6 +271,22 @@ fn build_catalog(
         cache_directory: cache_directory.display().to_string(),
         active_model_id,
         downloading_model_id: manager.downloading_model_id(),
+    })
+}
+
+pub fn active_local_model(app: &AppHandle) -> Result<ActiveLocalModel, String> {
+    let cache_directory = model_cache_directory(app)?;
+    let model_id = read_active_model_id(app, &cache_directory).ok_or_else(|| {
+        "Choose and download a local model in Settings > AI models first".to_string()
+    })?;
+    let model = definition(&model_id)?;
+    let path = cache_directory.join(model.filename);
+
+    Ok(ActiveLocalModel {
+        id: model.id.into(),
+        name: model.name.into(),
+        family: model.family.into(),
+        path,
     })
 }
 

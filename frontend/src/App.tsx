@@ -12,6 +12,15 @@ interface TextSnapshot {
   text: string;
 }
 
+interface RewriteSnapshot {
+  requestId: number;
+  application: string;
+  modelId: string;
+  modelName: string;
+  input: string;
+  output: string;
+}
+
 interface AppSnapshot {
   listening: boolean;
   extractorReady: boolean;
@@ -20,6 +29,9 @@ interface AppSnapshot {
   shortcut: string;
   shortcutHits: number;
   eventCount: number;
+  rewriteInProgress: boolean;
+  latestRewrite: RewriteSnapshot | null;
+  rewriteError: string | null;
 }
 
 interface ActivityEntry {
@@ -43,6 +55,9 @@ const previewState: AppSnapshot = {
   shortcut: "CommandOrControl+Shift+G",
   shortcutHits: 0,
   eventCount: 1,
+  rewriteInProgress: false,
+  latestRewrite: null,
+  rewriteError: null,
 };
 
 function plural(count: number, singular: string): string {
@@ -84,6 +99,13 @@ export default function App() {
       addActivity(
         "Rewrite requested",
         next.latestText?.application ?? "No text captured yet",
+      );
+    }
+
+    if (next.latestRewrite?.requestId !== previous.latestRewrite?.requestId && next.latestRewrite) {
+      addActivity(
+        "Light edit ready",
+        `${next.latestRewrite.modelName} · ${plural(next.latestRewrite.output.length, "character")}`,
       );
     }
   }, [addActivity]);
@@ -199,7 +221,17 @@ export default function App() {
       applySnapshot({
         ...stateRef.current,
         shortcutHits: stateRef.current.shortcutHits + 1,
-        status: "Rewrite requested for the captured text",
+        status: "Light edit ready for Preview",
+        rewriteInProgress: false,
+        rewriteError: null,
+        latestRewrite: {
+          requestId: stateRef.current.shortcutHits + 1,
+          application: "Preview",
+          modelId: "qwen3-1.7b-q4-k-m",
+          modelName: "Qwen3 1.7B",
+          input: stateRef.current.latestText?.text ?? "",
+          output: "Start typing in another application. The focused editable text will appear here.",
+        },
       });
       return;
     }
@@ -322,11 +354,47 @@ export default function App() {
                 <small>Change in Settings</small>
               </button>
 
-          <button className="button primary" type="button" onClick={() => void requestRewrite()}>
-            Request rewrite
+          <button
+            className="button primary"
+            type="button"
+            onClick={() => void requestRewrite()}
+            disabled={state.rewriteInProgress}
+          >
+            {state.rewriteInProgress ? "Light editing…" : "Request rewrite"}
             <span aria-hidden="true">↗</span>
           </button>
             </section>
+
+            {(state.rewriteInProgress || state.latestRewrite || state.rewriteError) && (
+              <section className="rewrite-result-section" aria-labelledby="rewrite-result-title" aria-live="polite">
+                <div className="section-heading rewrite-result-heading">
+                  <div>
+                    <p className="section-kicker">Grammar agent</p>
+                    <h2 id="rewrite-result-title">
+                      {state.rewriteInProgress ? "Creating a light edit" : state.rewriteError ? "Rewrite unavailable" : "Suggested text"}
+                    </h2>
+                  </div>
+                  {state.latestRewrite && !state.rewriteInProgress && !state.rewriteError && (
+                    <div className="capture-meta">
+                      <span>{state.latestRewrite.modelName}</span>
+                      <span className="meta-divider" />
+                      <span>{state.latestRewrite.application}</span>
+                    </div>
+                  )}
+                </div>
+
+                {state.rewriteInProgress ? (
+                  <div className="rewrite-pending">
+                    <span />
+                    The selected model is processing the captured snapshot locally.
+                  </div>
+                ) : state.rewriteError ? (
+                  <div className="rewrite-error" role="alert">{state.rewriteError}</div>
+                ) : (
+                  <div className="rewrite-output">{state.latestRewrite?.output}</div>
+                )}
+              </section>
+            )}
 
             <section className="activity-section" aria-labelledby="activity-title">
           <div className="activity-heading">

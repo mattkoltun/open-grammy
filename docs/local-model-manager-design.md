@@ -25,9 +25,9 @@ AI models settings (React)
   │                                    │
   └◄── local-model-catalog-changed ────┘
 
-Future boundary:
+Consumer boundary:
 
-verified *.gguf → local inference runtime → rewrite pipeline → suggestion UI
+verified *.gguf → LlamaCppLlm → GrammarAgent → suggestion UI
 ```
 
 ## Storage
@@ -62,9 +62,9 @@ Macs and use the same llama.cpp-compatible GGUF runtime:
 These are general instruction models, not grammar-specific fine-tunes. The
 ranking is a product choice based on parameter count, file size, instruction
 following, licensing, and runtime compatibility—not a claim that one model wins
-a grammar benchmark. The inference phase should test the final rewrite prompt on
-real user examples. In particular, Qwen3 should be run in non-thinking mode for
-short, low-latency edits.
+a grammar benchmark. The grammar-agent prompt should continue to be tested on
+real user examples. Qwen3 is run in non-thinking mode for short, low-latency
+edits.
 
 Each catalog record fixes the repository, exact filename, quantization, license
 label, and SHA-256. Changing a source file requires updating and reviewing its
@@ -87,8 +87,8 @@ digest rather than silently accepting new weights.
 
 Model downloads contact the fixed Hugging Face URLs in the Rust catalog. They do
 not include captured text. Captured editor contents remain in the existing
-in-memory application state. When inference is added, the local runtime should
-receive text in-process and should not require a listening network port.
+in-memory application state. The local runtime receives text in-process and does
+not require a listening network port.
 
 The UI is intentionally unable to provide an arbitrary URL or filename. This
 keeps path construction and download origins within the reviewed catalog and

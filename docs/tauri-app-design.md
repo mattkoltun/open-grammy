@@ -34,16 +34,18 @@ flowchart LR
     Commands["Tauri commands<br/>invoke"]
     Shortcut["Global shortcut plugin<br/>Cmd + Shift + G"]
     Tray["Menu-bar tray<br/>show / quit"]
-    Rewrite["Rewrite pipeline<br/>next component"]
+    Agent["GrammarAgent<br/>light-edit policy"]
+    LLM["LlamaCppLlm<br/>GGUF + Metal"]
 
     Apps -->|Accessibility value| AX
     AX -->|TextChanged / Status| Loop
     Loop --> State
     State --> Events --> UI
     UI --> Commands --> State
-    Shortcut -->|rewrite requested| State
+    Shortcut -->|explicit rewrite| State
     Tray -->|restore window| UI
-    State -. future .-> Rewrite
+    State -->|captured snapshot| Agent --> LLM
+    LLM -->|suggestion| State
 ```
 
 ## Source layout
@@ -59,6 +61,9 @@ grammy/
 │   ├── lib.rs                       shared library boundary
 │   ├── main.rs                      native Tauri executable
 │   ├── desktop.rs                   state, commands, events, and shortcuts
+│   ├── grammar_agent.rs             light-edit prompt and orchestration
+│   ├── llm.rs                       model-independent interface and llama.cpp runtime
+│   ├── local_models.rs              model catalog, download, and active selection
 │   ├── bin/grammy-cli.rs            optional console consumer
 │   └── text_extractor/              extraction component
 ├── frontend/                        isolated React/Vite application
@@ -90,6 +95,9 @@ struct AppSnapshot {
     shortcut: String,
     shortcut_hits: u64,
     event_count: u64,
+    rewrite_in_progress: bool,
+    latest_rewrite: Option<RewriteSnapshot>,
+    rewrite_error: Option<String>,
 }
 ```
 
@@ -125,8 +133,10 @@ sequenceDiagram
     Tauri-->>UI: Return snapshot and emit app-state
 
     Shortcut->>Tauri: Shortcut pressed
-    Tauri->>State: Increment shortcutHits
-    Tauri-->>UI: emit rewrite-requested + app-state
+    Tauri->>State: Snapshot latest text and mark rewrite active
+    Tauri->>Tauri: Run GrammarAgent on blocking worker
+    Tauri->>State: Save suggestion or error
+    Tauri-->>UI: emit app-state
 
     UI->>Tauri: Main window close requested
     Tauri->>UI: Prevent close and hide window
@@ -187,6 +197,7 @@ The interface currently provides:
 - the latest application, Accessibility role, and full text;
 - capture and rewrite-request counters;
 - editable global shortcut registration;
+- the in-progress/error state and latest in-memory suggestion;
 - a small in-memory activity feed.
 
 ### Configuration view
@@ -198,8 +209,7 @@ The view begins with four categories designed to accept additional setting rows:
 - **General** controls background listening and reports extractor readiness.
 - **Shortcuts** owns the editable system-wide rewrite shortcut.
 - **Privacy** exposes enforced secure-field, memory, and network boundaries.
-- **AI models** marks the provider configuration boundary without presenting
-  controls that are not implemented yet.
+- **AI models** downloads, verifies, and selects the local GGUF rewrite model.
 
 Existing application state remains authoritative. Interactive setting rows call
 the same Tauri commands as the live workspace, so the configuration view does
@@ -220,16 +230,19 @@ not create a second preferences store or duplicate native state.
 - macOS Accessibility permission is requested by the extractor running inside
   the Tauri process.
 - Secure/password fields remain excluded by the extractor.
-- Captured text stays in process memory and is not persisted or transmitted.
+- Captured text and generated suggestions stay in process memory and are not
+  persisted or transmitted.
+- Model inference runs in-process through llama.cpp; only model-weight downloads
+  use the network.
 - The frontend capability grants only Tauri core defaults. Global shortcuts are
   registered from trusted Rust code, not through the JavaScript plugin API.
-- Before adding an LLM, the product needs an explicit privacy policy, request
-  debounce/cancellation, provider configuration, and clear enabled/paused state.
+- Only the global shortcut and explicit UI action invoke inference. Extraction
+  events never trigger model work on their own.
 
 ## Next integration boundary
 
-`request_rewrite` is the handoff point for the LLM stage. It currently updates
-state and emits `rewrite-requested`. The next component should subscribe to that
-intent, snapshot the selected captured text, run the rewrite asynchronously,
-and store a suggestion without blocking the extractor thread or Tauri event
-loop.
+`request_rewrite` is the controller handoff point. It snapshots the current text
+and active model, then runs the grammar agent asynchronously without blocking
+the extractor thread or Tauri event loop. The next component should apply an
+accepted suggestion back to the originating editor after checking that the
+target context is still valid.

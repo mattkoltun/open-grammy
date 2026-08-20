@@ -279,7 +279,7 @@ export default function LocalModelsSettings() {
           )}
           {!downloading && (
             <p>
-              Models stay on this Mac. Downloading does not enable rewriting until the local inference runtime is connected.
+              Models stay on this Mac. The active model is loaded only when you explicitly request a light edit.
             </p>
           )}
         </div>

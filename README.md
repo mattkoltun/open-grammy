@@ -4,6 +4,9 @@
 reads the complete value of the currently focused editable control. A Tauri 2
 desktop app now owns that extractor, the shared UI state, and global shortcuts.
 
+The desktop bundle requires macOS 10.15 or newer because the embedded local
+inference runtime uses C++ filesystem support introduced in that release.
+
 It deliberately uses the macOS Accessibility API instead of recording global
 keystrokes. Reading the editor value preserves the real state after selection
 replacement, deletion, paste, undo, autocorrect, and input-method composition.
@@ -15,6 +18,7 @@ For the complete designs and runtime diagrams, see:
 - [Tauri App Design](docs/tauri-app-design.md)
 - [Text Extractor Component Design](docs/text-extractor-design.md)
 - [Local Model Manager Design](docs/local-model-manager-design.md)
+- [Grammar Agent Design](docs/grammar-agent-design.md)
 
 The extraction feature is organized around a small platform-independent event
 boundary:
@@ -26,6 +30,8 @@ grammy/
 ├── src/                        all Rust code
 │   ├── main.rs                 Tauri executable
 │   ├── desktop.rs              state, commands, events, and shortcuts
+│   ├── llm.rs                  local llama.cpp inference interface
+│   ├── grammar_agent.rs        light-edit policy and orchestration
 │   ├── local_models.rs         catalog, download, verification, and selection
 │   ├── bin/grammy-cli.rs       optional console extractor
 │   └── text_extractor/         shared extraction component
@@ -44,17 +50,19 @@ grammy/
 - `Status(String)` contains permission, focus, compatibility, and diagnostic
   information.
 
-The extractor does not serialize JSON, call an LLM, or render UI. Both the CLI
-and Tauri backend consume the same library events. This separation lets the
-next pipeline use the same events:
+The extractor does not call an LLM or render UI. Both the CLI and Tauri backend
+consume the same library events. The desktop app connects the modules through a
+small explicit-action pipeline:
 
 ```text
-TextExtractor → debounce/rewrite pipeline → suggestion overlay → text replacement
+TextExtractor → latest AppState snapshot → explicit rewrite action
+              → GrammarAgent → LlmEngine → saved suggestion
 ```
 
-Likely next modules are `rewrite_pipeline` for debouncing and LLM requests and
-`text_replacer` for applying a chosen suggestion. Neither module needs to depend
-directly on macOS Accessibility internals.
+Only the global shortcut and **Request rewrite** button enter the grammar agent.
+Ordinary extraction events never start inference. A future `text_replacer`
+module can apply the saved suggestion without depending on LLM or Accessibility
+internals.
 
 ## Run the desktop app
 
@@ -71,9 +79,9 @@ permission belongs to the Tauri app; permission previously granted to Terminal
 for the CLI does not automatically transfer to it.
 
 The default global shortcut is `CommandOrControl+Shift+G`, which resolves to
-`Command+Shift+G` on macOS. It currently emits a rewrite-request event and
-updates the shared UI state. The LLM request and text replacement are the next
-pipeline stages.
+`Command+Shift+G` on macOS. It snapshots the latest captured text, invokes the
+grammar agent on a background task, and stores the resulting suggestion in
+memory. The button in the main window uses the exact same controller path.
 
 Open the configuration view with the sidebar cog or `Command+,`. Settings are
 organized into General, Shortcuts, Privacy, and AI models; `Escape` or **Done**
@@ -82,8 +90,8 @@ returns to live text.
 The **AI models** tab offers a curated set of local GGUF models. Downloads are
 streamed into Grammy's app-specific cache, verified with SHA-256, and renamed
 into place only after verification succeeds. The active model choice persists
-in the app configuration directory. This phase manages model files; local
-inference and rewrite generation are not connected yet.
+in the app configuration directory. The active model is loaded lazily on the
+first explicit rewrite and reused until the selection changes.
 
 ### Background behavior
 
@@ -157,8 +165,9 @@ avoids relying on the system-wide focused-element endpoint, which can return
 - Secure/password fields are always excluded.
 - Captured text stays local. The CLI writes it to standard output and the Tauri
   app holds the latest value in memory. Model downloads use the network, but no
-  captured text is included in those requests and LLM inference is not connected
-  yet.
+  captured text is included in those requests. Grammar inference runs in-process
+  through llama.cpp/Metal, and both its input snapshot and output remain in
+  memory.
 - Some applications do not expose editable text through Accessibility. This is
   especially common in custom-rendered editors, terminals, games, and apps with
   incomplete accessibility support. There is no safe API that guarantees access
@@ -169,8 +178,7 @@ avoids relying on the system-wide focused-element endpoint, which can return
 
 ## Next boundary
 
-The extractor event stream and Tauri's `rewrite-requested` action are the
-integration points for the next phase: debounce changes, send only explicitly
-allowed text to an LLM, and show a suggestion overlay. Text replacement should
-use the focused element's selected-text/value attributes when available, with
-clipboard paste as a fallback.
+The next phase is applying an accepted suggestion. Text replacement should use
+the focused element's selected-text/value attributes when available, with
+clipboard paste as a fallback. It should verify that focus and source text have
+not changed since the rewrite snapshot was captured.

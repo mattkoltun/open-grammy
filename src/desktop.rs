@@ -1,7 +1,9 @@
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::thread;
 
-use crate::local_models::LocalModelManager;
+use crate::grammar_agent::GrammarAgent;
+use crate::llm::{LlamaCppLlm, ModelTarget};
+use crate::local_models::{LocalModelManager, active_local_model};
 use crate::text_extractor::{ExtractionEvent, MacOsTextExtractor, TextExtractor, TextSnapshot};
 use serde::Serialize;
 use tauri::{
@@ -24,6 +26,20 @@ struct AppSnapshot {
     shortcut: String,
     shortcut_hits: u64,
     event_count: u64,
+    rewrite_in_progress: bool,
+    latest_rewrite: Option<RewriteSnapshot>,
+    rewrite_error: Option<String>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RewriteSnapshot {
+    request_id: u64,
+    application: String,
+    model_id: String,
+    model_name: String,
+    input: String,
+    output: String,
 }
 
 struct AppState {
@@ -41,6 +57,9 @@ impl AppState {
                 shortcut: DEFAULT_SHORTCUT.into(),
                 shortcut_hits: 0,
                 event_count: 0,
+                rewrite_in_progress: false,
+                latest_rewrite: None,
+                rewrite_error: None,
             }),
         }
     }
@@ -102,22 +121,112 @@ fn install_tray(app: &mut tauri::App) -> tauri::Result<()> {
 }
 
 fn request_rewrite(app: &AppHandle) -> AppSnapshot {
-    {
+    let job = {
         let state = app.state::<AppState>();
         let mut snapshot = state
             .snapshot
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         snapshot.shortcut_hits += 1;
-        snapshot.status = if snapshot.latest_text.is_some() {
-            "Rewrite requested for the captured text".into()
+        let request_id = snapshot.shortcut_hits;
+
+        if snapshot.rewrite_in_progress {
+            snapshot.status = "A light edit is already running".into();
+            None
+        } else if let Some(source) = snapshot.latest_text.clone() {
+            if source.text.trim().is_empty() {
+                snapshot.status = "Rewrite requested; the captured text is empty".into();
+                snapshot.rewrite_error = Some("There is no captured text to rewrite".into());
+                None
+            } else {
+                snapshot.rewrite_in_progress = true;
+                snapshot.rewrite_error = None;
+                snapshot.status = format!("Preparing a light edit for {}", source.application);
+                Some((request_id, source))
+            }
         } else {
-            "Rewrite requested; waiting for editable text".into()
-        };
+            snapshot.status = "Rewrite requested; waiting for editable text".into();
+            snapshot.rewrite_error = Some("There is no captured text to rewrite".into());
+            None
+        }
+    };
+
+    let Some((request_id, source)) = job else {
+        return broadcast_state(app);
+    };
+
+    let active_model = match active_local_model(app) {
+        Ok(model) => model,
+        Err(error) => {
+            {
+                let state = app.state::<AppState>();
+                let mut snapshot = state
+                    .snapshot
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                snapshot.rewrite_in_progress = false;
+                snapshot.rewrite_error = Some(error.clone());
+                snapshot.status = format!("Light edit unavailable: {error}");
+            }
+            return broadcast_state(app);
+        }
+    };
+
+    {
+        let state = app.state::<AppState>();
+        let mut snapshot = state
+            .snapshot
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        snapshot.status = format!("Light editing with {}", active_model.name);
     }
 
     let snapshot = broadcast_state(app);
     let _ = app.emit("rewrite-requested", snapshot.shortcut_hits);
+
+    let task_app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let model_target = ModelTarget {
+            id: active_model.id.clone(),
+            family: active_model.family.clone(),
+            path: active_model.path.clone(),
+        };
+        let result = task_app
+            .state::<GrammarAgent>()
+            .light_edit(model_target, source.text.clone());
+
+        {
+            let state = task_app.state::<AppState>();
+            let mut snapshot = state
+                .snapshot
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            snapshot.rewrite_in_progress = false;
+
+            match result {
+                Ok(edit) => {
+                    snapshot.latest_rewrite = Some(RewriteSnapshot {
+                        request_id,
+                        application: source.application.clone(),
+                        model_id: edit.model_id,
+                        model_name: active_model.name,
+                        input: edit.input,
+                        output: edit.output,
+                    });
+                    snapshot.rewrite_error = None;
+                    snapshot.status = format!("Light edit ready for {}", source.application);
+                }
+                Err(error) => {
+                    snapshot.rewrite_error = Some(error.clone());
+                    snapshot.status = format!("Light edit failed: {error}");
+                }
+            }
+        }
+
+        let completed = broadcast_state(&task_app);
+        let _ = task_app.emit("rewrite-completed", completed.latest_rewrite);
+    });
+
     snapshot
 }
 
@@ -280,6 +389,7 @@ pub fn run() {
     let app = tauri::Builder::default()
         .manage(AppState::new())
         .manage(LocalModelManager::default())
+        .manage(GrammarAgent::new(Arc::new(LlamaCppLlm::default())))
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, _shortcut, event| {
