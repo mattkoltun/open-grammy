@@ -1,7 +1,8 @@
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::{fs, path::PathBuf};
 
-use crate::grammar_agent::GrammarAgent;
+use crate::grammar_agent::{DEFAULT_LIGHT_EDIT_SYSTEM_PROMPT, GrammarAgent};
 use crate::llm::{LlamaCppLlm, ModelTarget};
 use crate::local_models::{LocalModelManager, active_local_model};
 use crate::text_extractor::{ExtractionEvent, MacOsTextExtractor, TextExtractor, TextSnapshot};
@@ -15,6 +16,7 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 const DEFAULT_SHORTCUT: &str = "CommandOrControl+Shift+G";
 const MAIN_WINDOW_LABEL: &str = "main";
+const SETTINGS_FILENAME: &str = "settings.json";
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -29,6 +31,7 @@ struct AppSnapshot {
     rewrite_in_progress: bool,
     latest_rewrite: Option<RewriteSnapshot>,
     rewrite_error: Option<String>,
+    system_prompt: String,
 }
 
 #[derive(Clone, Serialize)]
@@ -60,6 +63,7 @@ impl AppState {
                 rewrite_in_progress: false,
                 latest_rewrite: None,
                 rewrite_error: None,
+                system_prompt: DEFAULT_LIGHT_EDIT_SYSTEM_PROMPT.into(),
             }),
         }
     }
@@ -70,6 +74,51 @@ impl AppState {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone()
     }
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+struct PersistedSettings {
+    system_prompt: String,
+}
+
+fn settings_path(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .app_config_dir()
+        .map(|directory| directory.join(SETTINGS_FILENAME))
+        .map_err(|error| format!("Could not resolve the settings directory: {error}"))
+}
+
+fn load_settings(app: &AppHandle) -> Result<(), String> {
+    let path = settings_path(app)?;
+    let Ok(contents) = fs::read_to_string(path) else {
+        return Ok(());
+    };
+    let settings: PersistedSettings = serde_json::from_str(&contents)
+        .map_err(|error| format!("Could not read Grammy settings: {error}"))?;
+    if settings.system_prompt.trim().is_empty() || settings.system_prompt.len() > 4_000 {
+        return Err("The saved system prompt is empty or too long".into());
+    }
+    let state = app.state::<AppState>();
+    state
+        .snapshot
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .system_prompt = settings.system_prompt;
+    Ok(())
+}
+
+fn save_settings(app: &AppHandle, system_prompt: &str) -> Result<(), String> {
+    let path = settings_path(app)?;
+    let directory = path
+        .parent()
+        .ok_or_else(|| "The settings path has no parent directory".to_string())?;
+    fs::create_dir_all(directory)
+        .map_err(|error| format!("Could not create the settings directory: {error}"))?;
+    let contents = serde_json::to_string_pretty(&PersistedSettings {
+        system_prompt: system_prompt.into(),
+    })
+    .map_err(|error| format!("Could not encode Grammy settings: {error}"))?;
+    fs::write(path, contents).map_err(|error| format!("Could not save Grammy settings: {error}"))
 }
 
 fn broadcast_state(app: &AppHandle) -> AppSnapshot {
@@ -142,7 +191,7 @@ fn request_rewrite(app: &AppHandle) -> AppSnapshot {
                 snapshot.rewrite_in_progress = true;
                 snapshot.rewrite_error = None;
                 snapshot.status = format!("Preparing a light edit for {}", source.application);
-                Some((request_id, source))
+                Some((request_id, source, snapshot.system_prompt.clone()))
             }
         } else {
             snapshot.status = "Rewrite requested; waiting for editable text".into();
@@ -151,7 +200,7 @@ fn request_rewrite(app: &AppHandle) -> AppSnapshot {
         }
     };
 
-    let Some((request_id, source)) = job else {
+    let Some((request_id, source, system_prompt)) = job else {
         return broadcast_state(app);
     };
 
@@ -191,9 +240,11 @@ fn request_rewrite(app: &AppHandle) -> AppSnapshot {
             family: active_model.family.clone(),
             path: active_model.path.clone(),
         };
-        let result = task_app
-            .state::<GrammarAgent>()
-            .light_edit(model_target, source.text.clone());
+        let result = task_app.state::<GrammarAgent>().light_edit(
+            model_target,
+            source.text.clone(),
+            system_prompt,
+        );
 
         {
             let state = task_app.state::<AppState>();
@@ -228,6 +279,28 @@ fn request_rewrite(app: &AppHandle) -> AppSnapshot {
     });
 
     snapshot
+}
+
+#[tauri::command]
+fn set_system_prompt(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    system_prompt: String,
+) -> Result<AppSnapshot, String> {
+    let system_prompt = system_prompt.trim().to_owned();
+    if system_prompt.is_empty() || system_prompt.len() > 4_000 {
+        return Err("Enter a system prompt between 1 and 4,000 characters".into());
+    }
+    save_settings(&app, &system_prompt)?;
+    {
+        let mut snapshot = state
+            .snapshot
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        snapshot.system_prompt = system_prompt;
+        snapshot.status = "System prompt updated".into();
+    }
+    Ok(broadcast_state(&app))
 }
 
 fn start_text_extractor(app: AppHandle) {
@@ -404,6 +477,7 @@ pub fn run() {
             set_listening,
             trigger_primary_action,
             set_global_shortcut,
+            set_system_prompt,
             crate::local_models::list_local_models,
             crate::local_models::download_local_model,
             crate::local_models::select_local_model
@@ -418,6 +492,7 @@ pub fn run() {
         })
         .setup(|app| {
             install_tray(app)?;
+            load_settings(&app.handle())?;
             app.global_shortcut().register(DEFAULT_SHORTCUT)?;
             start_text_extractor(app.handle().clone());
             Ok(())

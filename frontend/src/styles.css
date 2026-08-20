@@ -784,6 +784,36 @@ h2 {
   min-width: 200px;
 }
 
+.settings-prompt-form {
+  width: min(100%, 360px);
+}
+
+.settings-prompt-form textarea {
+  width: 100%;
+  min-height: 105px;
+  padding: 9px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  background: var(--surface-raised);
+  color: var(--text);
+  font: 10px/1.5 inherit;
+  resize: vertical;
+}
+
+.settings-prompt-form textarea:focus {
+  outline: 1px solid rgba(231, 168, 75, 0.6);
+  border-color: var(--accent);
+}
+
+.prompt-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 8px;
+  color: var(--faint);
+  font-size: 9px;
+}
+
 .settings-note {
   margin: 17px 0 0;
   color: var(--faint);

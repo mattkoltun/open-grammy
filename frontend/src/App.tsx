@@ -32,6 +32,7 @@ interface AppSnapshot {
   rewriteInProgress: boolean;
   latestRewrite: RewriteSnapshot | null;
   rewriteError: string | null;
+  systemPrompt: string;
 }
 
 interface ActivityEntry {
@@ -58,6 +59,7 @@ const previewState: AppSnapshot = {
   rewriteInProgress: false,
   latestRewrite: null,
   rewriteError: null,
+  systemPrompt: "Edit text lightly by fixing punctuation and grammar mistakes. Do not change the meaning or tone. Return only the edited text.",
 };
 
 function plural(count: number, singular: string): string {
@@ -71,6 +73,8 @@ export default function App() {
   const [activities, setActivities] = useState<ActivityEntry[]>([]);
   const [shortcut, setShortcut] = useState(previewState.shortcut);
   const [shortcutError, setShortcutError] = useState("");
+  const [systemPrompt, setSystemPrompt] = useState(previewState.systemPrompt);
+  const [systemPromptError, setSystemPromptError] = useState("");
   const stateRef = useRef(previewState);
   const activityId = useRef(0);
   const previewLogged = useRef(false);
@@ -140,6 +144,7 @@ export default function App() {
           stateRef.current = initial;
           setState(initial);
           setShortcut(initial.shortcut);
+          setSystemPrompt(initial.systemPrompt);
         }
       } catch (error) {
         if (!disposed) {
@@ -177,6 +182,24 @@ export default function App() {
   function openSettings(category: SettingsCategory = "general") {
     setSettingsCategory(category);
     setView("settings");
+  }
+
+  async function saveSystemPrompt(event: FormEvent) {
+    event.preventDefault();
+    setSystemPromptError("");
+    if (!isTauri) {
+      applySnapshot({ ...stateRef.current, systemPrompt });
+      addActivity("System prompt updated", "Settings");
+      return;
+    }
+    try {
+      const next = await invoke<AppSnapshot>("set_system_prompt", { systemPrompt });
+      applySnapshot(next);
+      setSystemPrompt(next.systemPrompt);
+      addActivity("System prompt updated", "Settings");
+    } catch (error) {
+      setSystemPromptError(String(error));
+    }
   }
 
   async function toggleListening() {
@@ -423,11 +446,15 @@ export default function App() {
             extractorReady={state.extractorReady}
             shortcut={shortcut}
             shortcutError={shortcutError}
+            systemPrompt={systemPrompt}
+            systemPromptError={systemPromptError}
             onCategoryChange={setSettingsCategory}
             onClose={() => setView("live")}
             onToggleListening={() => void toggleListening()}
             onShortcutChange={setShortcut}
             onShortcutSave={(event) => void saveShortcut(event)}
+            onSystemPromptChange={setSystemPrompt}
+            onSystemPromptSave={(event) => void saveSystemPrompt(event)}
           />
         )}
       </main>

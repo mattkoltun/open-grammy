@@ -14,6 +14,10 @@ interface SettingsViewProps {
   onToggleListening: () => void;
   onShortcutChange: (shortcut: string) => void;
   onShortcutSave: (event: FormEvent) => void;
+  systemPrompt: string;
+  systemPromptError: string;
+  onSystemPromptChange: (prompt: string) => void;
+  onSystemPromptSave: (event: FormEvent) => void;
 }
 
 const categories: Array<{
@@ -58,6 +62,10 @@ export default function SettingsView({
   onToggleListening,
   onShortcutChange,
   onShortcutSave,
+  systemPrompt,
+  systemPromptError,
+  onSystemPromptChange,
+  onSystemPromptSave,
 }: SettingsViewProps) {
   return (
     <div className="settings-view">
@@ -120,6 +128,25 @@ export default function SettingsView({
                     <span />
                     {extractorReady ? "Ready" : "Unavailable"}
                   </span>
+                </SettingRow>
+
+                <SettingRow
+                  title="Light-edit system prompt"
+                  description="Instructions sent with each shortcut request. Captured text is kept separate from these instructions."
+                >
+                  <form className="settings-prompt-form" onSubmit={onSystemPromptSave}>
+                    <textarea
+                      aria-label="Light-edit system prompt"
+                      value={systemPrompt}
+                      onChange={(event) => onSystemPromptChange(event.target.value)}
+                      rows={5}
+                    />
+                    <div className="prompt-actions">
+                      <span>{systemPrompt.length}/4000</span>
+                      <button className="button secondary" type="submit">Save</button>
+                    </div>
+                    <p className="field-message" role="alert">{systemPromptError}</p>
+                  </form>
                 </SettingRow>
 
                 <SettingRow

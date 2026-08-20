@@ -73,7 +73,12 @@ is capped at 2,048 tokens.
 
 ## Light-edit contract
 
-`GrammarAgent` owns one fixed system prompt. Its contract is:
+`GrammarAgent` receives the configurable system prompt from desktop settings.
+The default prompt is:
+
+> Edit text lightly by fixing punctuation and grammar mistakes. Do not change the meaning or tone. Return only the edited text.
+
+Its contract is:
 
 - correct objective grammar, spelling, punctuation, and capitalization errors;
 - preserve meaning, wording, tone, style, formatting, and line breaks;
