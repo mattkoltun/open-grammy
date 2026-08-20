@@ -2,6 +2,18 @@
   "name": "grammy-frontend",
   "private": true,
   "version": "0.1.0",
+  "description": "React frontend for the Grammy macOS writing assistant.",
+  "license": "Apache-2.0",
+  "author": "Matt Koltun",
+  "repository": {
+    "type": "git",
+    "url": "git+ssh://git@github.com/mattkoltun/open-grammy.git",
+    "directory": "frontend"
+  },
+  "bugs": {
+    "url": "https://github.com/mattkoltun/open-grammy/issues"
+  },
+  "homepage": "https://github.com/mattkoltun/open-grammy#readme",
   "type": "module",
   "scripts": {
     "dev": "vite",
