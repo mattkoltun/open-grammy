@@ -1,8 +1,15 @@
 # grammy
 
-`grammy` is a macOS writing-assistant prototype. Its reusable Rust extractor
-reads the complete value of the currently focused editable control. A Tauri 2
-desktop app now owns that extractor, the shared UI state, and global shortcuts.
+`grammy` is a writing assistant powered by a local LLM. It helps rewrite text
+from the applications you use while keeping inference in a controlled local
+environment: what you write is not exposed to a cloud service or a remote host.
+
+![Grammy user interface](docs/ui_screenshot.png)
+
+Grammy is a Tauri 2 application with a Rust backend and a React frontend. It
+uses the macOS Accessibility API to read the currently focused editable control,
+send text to the selected local model only after an explicit action, and apply
+the completed rewrite back to the original application.
 
 The desktop bundle requires macOS 10.15 or newer because the embedded local
 inference runtime uses C++ filesystem support introduced in that release.
